@@ -35,12 +35,38 @@ class MarlDroneEnvironment(ParallelEnv):
         position_max_age: float | None = 0.05,
         collision_safety_distance: float | None = None,
         collision_monitor_hz: float = 20.0,
+        using_flow_deck: bool = True,
     ):
+        """
+        Args:
+            use_simulator (Literal[0, 1]): Flag indicating whether to use the simulator.
+            num_agents (int): The number of agents in the environment.
+            max_velocity (float): The maximum velocity of the drones.
+            max_velocity_z (float): The maximum vertical velocity of the drones.
+            step_time (float): The time between each step.
+            xy_limit (float): The limit for the x and y coordinates.
+            z_min (float): The minimum z coordinate.
+            z_max (float): The maximum z coordinate.
+            boundaries (dict[str, float]): The boundaries of the environment.
+            reset_height (float): The height at which the drones will reset.
+            reset_spacing (float): The spacing between the reset positions.
+            reset_safety_distance (float): The safety distance between the reset positions.
+            position_max_age (float | None): The maximum age of a position before it is considered stale.
+            collision_safety_distance (float | None): The safety distance for collisions.
+            collision_monitor_hz (float): The frequency of the collision monitor.
+            using_flow_deck (bool): Flag indicating whether the drone is using the flow deck.
+                To provide positions to the EKF estimator, we can either use the flow deck or the
+                Vicon system. When using the flow deck, the Crazyflie can estimate its position
+                based on optical flow and altitude measurements. When using the Vicon system, the
+                Crazyflie receives position updates from an external motion capture system and these
+                values need to be possibly processed and sent to the EKF.
+        """
         super().__init__()
 
         # Environment setup
         self.use_simulator = use_simulator
         self.num_agents_config = num_agents
+        self.using_flow_deck = using_flow_deck
 
         if self.use_simulator:
             self.sim_manager = SimManager(
@@ -455,6 +481,7 @@ class MarlDroneEnvironment(ParallelEnv):
                     ),
                     uri=self.drone_uris[agent],
                     boundaries=self.boundaries,
+                    using_flow_deck=self.using_flow_deck,
                 )
 
     def _generate_grid_reset_positions(self) -> dict[str, list[float]]:

@@ -19,10 +19,18 @@ class Drone(DroneSetup):
     Drone class for Crazyflie
 
     Args:
-        agent_id (str): Unique identifier for the drone instance.
-        boundaries (dict[str, float] | None): Optional dictionary defining the safe operational boundaries for the drone. If not provided, default boundaries will be used. (e.g. {"x": 2.5, "y": 2.5, "z_min": 0.1, "z_max": 3.0})
-        uri (str | None): The URI for the Crazyflie drone.
         position_source (PositionSource): The source for obtaining the drone's position.
+        agent_id (str): Unique identifier for the drone instance.
+        boundaries (dict[str, float] | None): Optional dictionary defining the safe operational
+            boundaries for the drone. If not provided, default boundaries will be used. (e.g.
+            {"x": 2.5, "y": 2.5, "z_min": 0.1, "z_max": 3.0})
+        uri (str | None): The URI for the Crazyflie drone.
+        using_flow_deck (bool): Flag indicating whether the drone is using the flow deck.
+            To provide positions to the EKF estimator, we can either use the flow deck or the
+            Vicon system. When using the flow deck, the Crazyflie can estimate its position
+            based on optical flow and altitude measurements. When using the Vicon system, the
+            Crazyflie receives position updates from an external motion capture system and these
+            values need to be possibly processed and sent to the EKF.
     """
 
     def __init__(
@@ -31,12 +39,10 @@ class Drone(DroneSetup):
         agent_id: str = "Drone",
         boundaries: dict[str, float] | None = None,
         uri: str = "radio://0/100/2M/E7E7E7E700",
+        using_flow_deck: bool = True,
     ) -> None:
 
-        # To provide positions to the EKF estimator, we can either use the flow deck or the Vicon system. 
-        # When using the flow deck, the Crazyflie can estimate its position based on optical flow and altitude measurements.
-        # When using the Vicon system, the Crazyflie receives position updates from an external motion capture system and these values need to be possibly processed and sent to the EKF.
-        self.using_flow_deck = True 
+        self.using_flow_deck = using_flow_deck
 
         # Vicon positions for crazyflie EKF
         self.vicon_counts = Counter()

@@ -43,6 +43,7 @@ class DroneEnvironment(ABC):
         position_max_age: float | None = 0.05,
         collision_safety_distance: float | None = None,
         collision_monitor_hz: float = 20.0,
+        using_flow_deck: bool = True,
     ) -> None:
         """
         Args:
@@ -53,6 +54,12 @@ class DroneEnvironment(ABC):
             boundaries: Hard safety boundary for the environment.
             collision_safety_distance: Minimum distance between drones to trigger a collision safety event.
             collision_monitor_hz: Frequency of the collision monitor in Hz.
+            using_flow_deck (bool): Flag indicating whether the drone is using the flow deck.
+                To provide positions to the EKF estimator, we can either use the flow deck or the
+                Vicon system. When using the flow deck, the Crazyflie can estimate its position
+                based on optical flow and altitude measurements. When using the Vicon system, the
+                Crazyflie receives position updates from an external motion capture system and these
+                values need to be possibly processed and sent to the EKF.
         """
         # Track if the environment has been closed
         self._closed = False
@@ -62,6 +69,7 @@ class DroneEnvironment(ABC):
 
         self.expert_drone_names = list(expert_drone_names or [])
         self.num_drones_config = len(self.expert_drone_names) + 1
+        self.using_flow_deck = using_flow_deck
 
         if self.use_simulator:
             self.sim_manager = SimManager(
@@ -271,6 +279,7 @@ class DroneEnvironment(ABC):
                 ),
                 uri=self.drone_uris[self.RL_DRONE_NAME],
                 boundaries=self.boundaries,
+                using_flow_deck=self.using_flow_deck,
             )
             print(
                 f"[SARL ENV] RL drone physical instance created "
@@ -298,6 +307,7 @@ class DroneEnvironment(ABC):
                     ),
                     uri=self.drone_uris[expert_agent],
                     boundaries=self.boundaries,
+                    using_flow_deck=self.using_flow_deck,
                 )
                 print(
                     f"[SARL ENV] Expert drone physical instance created "
