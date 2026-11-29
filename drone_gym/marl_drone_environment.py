@@ -13,6 +13,7 @@ from drone_gym.utils.vicon_position_source import ViconPositionSource, ViconProv
 from drone_gym.drone_sim import DroneSim
 from drone_gym.drone import Drone
 from drone_gym.sim_manager import SimManager, SimLaunchConfig
+from drone_gym.mujoco_sim_manager import MuJoCoSimManager
 
 
 class MarlDroneEnvironment(ParallelEnv):
@@ -35,24 +36,42 @@ class MarlDroneEnvironment(ParallelEnv):
         position_max_age: float | None = 0.05,
         collision_safety_distance: float | None = None,
         collision_monitor_hz: float = 20.0,
+        simulator_backend: str = "gazebo",
     ):
         super().__init__()
 
         # Environment setup
         self.use_simulator = use_simulator
         self.num_agents_config = num_agents
+        if simulator_backend not in ("gazebo", "mujoco"):
+            raise ValueError("Unknown simulator backend.")
+        if simulator_backend == "mujoco" and not use_simulator:
+            raise ValueError("MuJoCo requires use_simulator=1.")
+        self.simulator_backend = simulator_backend
+        if simulator_backend == "mujoco" and boundaries is None:
+            boundaries = {
+                "x": 2.5, "y": 2.5,
+                "z_min": -0.05, "z_max": 3.0,
+            }
 
         if self.use_simulator:
-            self.sim_manager = SimManager(
-                sim_launch_config=SimLaunchConfig(num_agents=self.num_agents_config)
-            )
+            if self.simulator_backend == "mujoco":
+                self.sim_manager = MuJoCoSimManager(
+                    num_agents=self.num_agents_config
+                )
+            else:
+                self.sim_manager = SimManager(
+                    sim_launch_config=SimLaunchConfig(
+                        num_agents=self.num_agents_config
+                    )
+                )
 
             time.sleep(1)  # Allow time for the sim manager to initialize
             print("Starting simulator...")
             sim_started = self.sim_manager.start_sim()
 
             if not sim_started:
-                raise RuntimeError("Failed to start CrazySim/Gazebo simulator.")
+                raise RuntimeError("Failed to connect to or start simulator.")
         else:
             self.sim_manager = None
 
@@ -410,6 +429,8 @@ class MarlDroneEnvironment(ParallelEnv):
                         f"{agent!r} to land: {exc}"
                     )
 
+            self._settle_mujoco_landing()
+
         finally:
             # Stop every drone interface regardless of landing success.
             for agent, drone in drones:
@@ -427,6 +448,16 @@ class MarlDroneEnvironment(ParallelEnv):
 
                 except Exception as exc:
                     print(f"[MARL ENV] Error while stopping simulator: {exc}")
+
+    def _settle_mujoco_landing(self):
+        if self.simulator_backend != "mujoco":
+            return
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            for drone in self.drones.values():
+                if drone.is_landed_event.is_set() and drone.cf is not None:
+                    drone.cf.commander.send_notify_setpoint_stop()
+            time.sleep(0.1)
 
     def state(self) -> np.ndarray:
         """
@@ -554,7 +585,7 @@ class MarlDroneEnvironment(ParallelEnv):
     def _generate_default_sim_uris(self) -> dict[str, str]:
         """Generate default simulator URIs for all possible agents."""
         return {
-            agent: f"udp://0.0.0.0:{19850 + i}"
+            agent: f"udp://127.0.0.1:{19850 + i}"
             for i, agent in enumerate(self.possible_agents)
         }
 
@@ -888,6 +919,8 @@ class MarlDroneEnvironment(ParallelEnv):
                         f"during sim reset: {failed_landings}"
                     )
 
+                self._settle_mujoco_landing()
+
                 # Clear emergencies and teleport.
                 for agent in self.possible_agents:
                     drone = self.drones[agent]
@@ -1216,6 +1249,12 @@ class MarlDroneEnvironment(ParallelEnv):
         fatal = self._get_fatal_sim_drone_agents()
         if not fatal:
             return
+
+        if self.simulator_backend == "mujoco":
+            raise RuntimeError(
+                "MuJoCo firmware fault: restart both firmware instances "
+                "and MuJoCo before trying again."
+            )
 
         print(f"Fatal simulator error for: {fatal}")
 

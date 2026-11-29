@@ -8,11 +8,13 @@ from drone_gym.sim_manager import SimManager
 
 
 class MuJoCoSimManager(SimManager):
-    def __init__(self):
+    def __init__(self, num_agents=1):
         super().__init__(
             enable_target_marker=False,
             enable_boundary_lines=False,
         )
+
+        self.num_agents = num_agents
 
     def _request(self, message):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
@@ -29,6 +31,12 @@ class MuJoCoSimManager(SimManager):
         reply = self._request({"command": "get_state"})
         if not reply["ok"]:
             raise RuntimeError(f"MuJoCo readiness check failed: {reply}")
+        if reply.get("num_agents") != self.num_agents:
+            raise RuntimeError(
+                f"Expected {self.num_agents} drones, "
+                f"but simulator reports {reply.get('num_agents')}. "
+                "Restart MuJoCo with the updated reset interface enabled."
+            )
         print("[MUJOCO] Connected to externally started simulator.")
         print("[MUJOCO] Target and boundary graphics are not implemented.")
         return True
@@ -43,8 +51,10 @@ class MuJoCoSimManager(SimManager):
         )
 
     def set_drone_pose(self, drone_id, x, y, z, orientation):
-        if drone_id != 0:
-            raise ValueError("This integration currently supports one drone.")
+        if type(drone_id) is not int or not (
+            0 <= drone_id < self.num_agents
+        ):
+            raise ValueError("Invalid drone ID.")
         if any(float(angle) != 0 for angle in orientation):
             raise ValueError("Only upright resets are currently supported.")
 
@@ -52,6 +62,7 @@ class MuJoCoSimManager(SimManager):
         while True:
             reply = self._request({
                 "command": "reset",
+                "agent_id": drone_id,
                 "position": [float(x), float(y), float(z)],
             })
             if reply["ok"]:
@@ -65,7 +76,10 @@ class MuJoCoSimManager(SimManager):
             time.sleep(0.1)
 
         time.sleep(0.1)
-        state = self._request({"command": "get_state"})
+        state = self._request({
+            "command": "get_state",
+            "agent_id": drone_id,
+        })
         if not state["ok"]:
             raise RuntimeError(f"Position verification failed: {state}")
 
