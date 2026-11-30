@@ -1250,10 +1250,12 @@ class MarlDroneEnvironment(ParallelEnv):
         if not fatal:
             return
 
-        if self.simulator_backend == "mujoco":
+        if (
+            self.simulator_backend == "mujoco"
+            and not self.sim_manager.managed
+        ):
             raise RuntimeError(
-                "MuJoCo firmware fault: restart both firmware instances "
-                "and MuJoCo before trying again."
+                "Automatic crash recovery requires CARES_MUJOCO_MANAGED=1."
             )
 
         print(f"Fatal simulator error for: {fatal}")

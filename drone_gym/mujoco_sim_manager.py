@@ -1,6 +1,12 @@
 """Interface to an externally started single-drone MuJoCo simulator."""
 
 import json
+import math
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
 import socket
 import time
 
@@ -15,6 +21,9 @@ class MuJoCoSimManager(SimManager):
         )
 
         self.num_agents = num_agents
+        self.managed = os.environ.get("CARES_MUJOCO_MANAGED") == "1"
+        self._managed_process = None
+        self._managed_log = None
 
     def _request(self, message):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
@@ -27,7 +36,119 @@ class MuJoCoSimManager(SimManager):
             raise RuntimeError("Invalid MuJoCo control reply.")
         return reply
 
+    def _supervisor_request(self, message):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
+            connection.settimeout(15)
+            connection.connect(("127.0.0.1", 19901))
+            connection.send(json.dumps(message).encode())
+            reply = json.loads(connection.recv(4096))
+        if not reply.get("ok"):
+            raise RuntimeError(f"Firmware supervisor error: {reply}")
+        return reply
+
+    def _start_managed(self):
+        if (
+            self._managed_process is not None
+            and self._managed_process.poll() is None
+        ):
+            return True
+
+        project = Path(__file__).resolve().parents[1]
+        firmware = project / "CrazySim/crazyflie-firmware"
+        simulator = (
+            firmware
+            / "tools/crazyflie-simulation/simulator_files/mujoco/crazysim.py"
+        )
+        if not simulator.is_file():
+            raise RuntimeError(f"Simulator file missing: {simulator}")
+
+        status = self._supervisor_request({
+            "command": "restart",
+            "num_agents": self.num_agents,
+        })
+        if (
+            len(status["running"]) != self.num_agents
+            or not all(status["running"])
+        ):
+            raise RuntimeError(f"Firmware startup failed: {status}")
+
+        columns = math.ceil(math.sqrt(self.num_agents))
+        rows = math.ceil(self.num_agents / columns)
+        positions = [
+            f"{(i % columns - (columns - 1) / 2) * 0.8},"
+            f"{(i // columns - (rows - 1) / 2) * 0.8}"
+            for i in range(self.num_agents)
+        ]
+
+        log_directory = project / "logs"
+        log_directory.mkdir(exist_ok=True)
+        log_path = log_directory / f"mujoco-managed-{time.time_ns()}.log"
+        environment = os.environ.copy()
+        environment["CARES_MUJOCO_CONTROL_PORT"] = "19900"
+
+        try:
+            self._managed_log = log_path.open("w")
+            self._managed_process = subprocess.Popen(
+                [
+                    sys.executable, "-u", str(simulator),
+                    "--model-type", "cf2x_L250",
+                    "--port", "19950",
+                    "--vis",
+                    "--dt", "0.001",
+                    "--", *positions,
+                ],
+                cwd=firmware,
+                env=environment,
+                stdout=self._managed_log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            print(f"[MUJOCO] Managed simulator log: {log_path}")
+
+            deadline = time.monotonic() + 60
+            first_time = None
+            while time.monotonic() < deadline:
+                if self._managed_process.poll() is not None:
+                    raise RuntimeError(
+                        f"MuJoCo exited during startup. Read {log_path}"
+                    )
+                try:
+                    reply = self._request({"command": "get_state"})
+                except (OSError, ValueError, RuntimeError):
+                    time.sleep(0.2)
+                    continue
+
+                if (
+                    reply.get("ok")
+                    and reply.get("num_agents") == self.num_agents
+                ):
+                    current_time = reply["simulation_time"]
+                    if first_time is None:
+                        first_time = current_time
+                    elif current_time - first_time >= 1.0:
+                        status = self._supervisor_request({
+                            "command": "status"
+                        })
+                        if (
+                            len(status["running"]) == self.num_agents
+                            and all(status["running"])
+                        ):
+                            print("[MUJOCO] Managed simulation is advancing.")
+                            return True
+                        raise RuntimeError(f"Firmware exited: {status}")
+
+                time.sleep(0.2)
+
+            raise RuntimeError(f"MuJoCo startup timed out. Read {log_path}")
+
+        except Exception:
+            self.stop_sim()
+            raise
+
     def start_sim(self):
+        if self.managed:
+            return self._start_managed()
+
         reply = self._request({"command": "get_state"})
         if not reply["ok"]:
             raise RuntimeError(f"MuJoCo readiness check failed: {reply}")
@@ -42,13 +163,42 @@ class MuJoCoSimManager(SimManager):
         return True
 
     def stop_sim(self):
-        # These processes were started by the user, so leave them running.
-        print("[MUJOCO] Interface closed; external simulator remains running.")
+        if not self.managed:
+            print("[MUJOCO] External simulator remains running.")
+            return
+
+        process = self._managed_process
+        try:
+            if process is not None and process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGINT)
+                except ProcessLookupError:
+                    pass
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+        finally:
+            self._managed_process = None
+            if self._managed_log is not None:
+                self._managed_log.close()
+                self._managed_log = None
+
+        print("[MUJOCO] Managed simulator stopped.")
+        print("[MUJOCO] Firmware remains under supervisor control.")
 
     def restart_sim(self):
-        raise RuntimeError(
-            "Restart the MuJoCo and container firmware processes manually."
-        )
+        if not self.managed:
+            raise RuntimeError(
+                "Automatic recovery requires CARES_MUJOCO_MANAGED=1."
+            )
+        print("[MUJOCO] Restarting the world and all firmware instances.")
+        self.stop_sim()
+        return self.start_sim()
 
     def set_drone_pose(self, drone_id, x, y, z, orientation):
         if type(drone_id) is not int or not (
