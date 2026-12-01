@@ -1,6 +1,6 @@
 # Using MuJoCo with CARES
 
-This branch adds MuJoCo support to the drone environment for single-agent and multi-agent reinforcement learning. 
+This branch adds MuJoCo support to the drone environment for single-agent and multi-agent reinforcement learning.
 
 The current integration uses Crazyflie drone models, firmware and communication libraries, and support for other drone types hasn't been added yet.
 
@@ -76,7 +76,7 @@ CARES_MUJOCO_MANAGED=1 CUDA_VISIBLE_DEVICES="" cares-rl train \
 
 Replace `MASAC` with `MADDPG` to test MADDPG.
 
-`CARES_MUJOCO_MANAGED=1` lets CARES launch and restart MuJoCo automatically. 
+`CARES_MUJOCO_MANAGED=1` lets CARES launch and restart MuJoCo automatically.
 
 `CUDA_VISIBLE_DEVICES=""` makes this test use the CPU, which seems to work fine, and I have not tested using the GPU yet.
 
