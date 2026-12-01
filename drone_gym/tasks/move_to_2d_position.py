@@ -19,8 +19,14 @@ class MoveToPosition(DroneEnvironment):
         step_time: float = 0.5,
         exploration_steps: int = 1000,
         episode_length: int = 40,
+        simulator_backend: str = "gazebo",
     ):
-        super().__init__(use_simulator, max_velocity, step_time)
+        super().__init__(
+            use_simulator=use_simulator,
+            max_velocity=max_velocity,
+            step_time=step_time,
+            simulator_backend=simulator_backend,
+        )
 
         # RL Training parameters
         self.episode_length = episode_length

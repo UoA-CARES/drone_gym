@@ -8,6 +8,7 @@ import numpy as np
 
 from drone_gym.utils.vicon_position_source import ViconPositionSource, ViconProvider
 from drone_gym.sim_manager import SimManager, SimLaunchConfig
+from drone_gym.mujoco_sim_manager import MuJoCoSimManager
 from drone_gym.drone_sim import DroneSim
 from drone_gym.drone import Drone
 from drone_gym.reset_planner import ResetPlanner
@@ -43,6 +44,7 @@ class DroneEnvironment(ABC):
         position_max_age: float | None = 0.05,
         collision_safety_distance: float | None = None,
         collision_monitor_hz: float = 20.0,
+        simulator_backend: str = "gazebo",
     ) -> None:
         """
         Args:
@@ -59,19 +61,37 @@ class DroneEnvironment(ABC):
         # Set the appropriate drone instance based on use_simulator flag
         print("use_simulator", use_simulator)
         self.use_simulator = use_simulator
+        if simulator_backend not in ("gazebo", "mujoco"):
+            raise ValueError("Unknown simulator backend.")
+        if simulator_backend == "mujoco":
+            if not use_simulator:
+                raise ValueError("MuJoCo requires use_simulator=1.")
+            if expert_drone_names:
+                raise ValueError("MuJoCo currently supports one drone.")
+            if boundaries is None:
+                boundaries = {
+                    "x": 2.5, "y": 2.5,
+                    "z_min": -0.05, "z_max": 3.0,
+                }
+        self.simulator_backend = simulator_backend
 
         self.expert_drone_names = list(expert_drone_names or [])
         self.num_drones_config = len(self.expert_drone_names) + 1
 
         if self.use_simulator:
-            self.sim_manager = SimManager(
-                sim_launch_config=SimLaunchConfig(num_agents=self.num_drones_config)
-            )
+            if self.simulator_backend == "mujoco":
+                self.sim_manager = MuJoCoSimManager()
+            else:
+                self.sim_manager = SimManager(
+                    sim_launch_config=SimLaunchConfig(
+                        num_agents=self.num_drones_config
+                    )
+                )
             time.sleep(1)  # Allow time for the sim manager to initialize
             print("Starting simulator...")
             sim_started = self.sim_manager.start_sim()
             if not sim_started:
-                raise RuntimeError("Failed to start CrazySim/Gazebo simulator.")
+                raise RuntimeError("Failed to connect to or start simulator.")
 
         else:
             self.sim_manager = None
@@ -214,7 +234,7 @@ class DroneEnvironment(ABC):
     def _generate_default_sim_uris(self) -> dict[str, str]:
         """Generate default simulator URIs for all drones."""
         return {
-            agent: f"udp://0.0.0.0:{19850 + i}"
+            agent: f"udp://127.0.0.1:{19850 + i}"
             for i, agent in enumerate(self.possible_agents)
         }
 
@@ -697,6 +717,14 @@ class DroneEnvironment(ABC):
                         f"during sim reset: {failed_landings}"
                     )
 
+                if self.simulator_backend == "mujoco":
+                    # Allow the firmware to finish recognising the landing.
+                    deadline = time.monotonic() + 3.0
+                    while time.monotonic() < deadline:
+                        for _, drone in drones:
+                            drone.cf.commander.send_notify_setpoint_stop()
+                        time.sleep(0.1)
+
                 # Clear emergency states and teleport drones.
                 for drone_name, drone in drones:
                     if drone.emergency_event.is_set():
@@ -867,6 +895,12 @@ class DroneEnvironment(ABC):
 
         if not fatal_drones:
             return
+
+        if self.simulator_backend == "mujoco":
+            raise RuntimeError(
+                "MuJoCo firmware fault: restart both simulator processes "
+                "before trying again."
+            )
 
         print(f"Fatal simulator error for: {fatal_drones}")
         if not self._recover_from_fatal_sim_error(max_attempts=3, retry_delay=10.0):
@@ -1654,6 +1688,18 @@ class DroneEnvironment(ABC):
                         f"[SARL ENV] Error while waiting for "
                         f"{drone_name!r} to land: {exc}"
                     )
+            # Allow MuJoCo firmware to recognise landing before disconnecting.
+            if self.simulator_backend == "mujoco":
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline:
+                    for drone_name, drone in drones:
+                        if (
+                            drone.is_landed_event.is_set()
+                            and drone.cf is not None
+                        ):
+                            drone.cf.commander.send_notify_setpoint_stop()
+                    time.sleep(0.1)
+
         finally:
             for drone_name, drone in drones:
                 try:

@@ -40,6 +40,7 @@ class MarlMoveToTargets2D(MarlDroneEnvironment):
         local_ratio: float = 0.5,
         success_bonus: float = 2.0,
         target_xy_margin: float = 0.2,
+        simulator_backend: str = "gazebo",
     ) -> None:
         super().__init__(
             use_simulator=use_simulator,
@@ -52,6 +53,7 @@ class MarlMoveToTargets2D(MarlDroneEnvironment):
             z_max=z_max,
             reset_height=reset_height,
             reset_spacing=reset_spacing,
+            simulator_backend=simulator_backend,
         )
 
         self.episode_length = episode_length
