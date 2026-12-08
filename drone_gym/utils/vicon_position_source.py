@@ -13,6 +13,7 @@ from drone_gym.utils.position_source import (
 )
 
 ViconSnapshot = tuple[list[float], float]
+DEFAULT_VICON_FRAME_RATE = 100.0
 
 
 class ViconInterface:
@@ -31,9 +32,11 @@ class ViconInterface:
         self,
         udp_ip: str = "0.0.0.0",
         udp_port: int = 51001,
+        vicon_frame_rate: float = DEFAULT_VICON_FRAME_RATE,
     ) -> None:
         self.udp_ip = udp_ip
         self.udp_port = udp_port
+        self.vicon_frame_rate = vicon_frame_rate
 
         print(f"[ViconInterface] Connecting to {self.udp_ip}:{self.udp_port}")
 
@@ -52,6 +55,9 @@ class ViconInterface:
         self.sock.settimeout(0.5)
 
         print("[ViconInterface] Connected")
+        print(
+            f"[ViconInterface] Configured measurement frame rate: {self.vicon_frame_rate} Hz"
+        )
 
         self.time_last_packet = 0
         self.FPS = 0
@@ -63,6 +69,7 @@ class ViconInterface:
         #   vx, vy, vz,
         #   roll_rate, pitch_rate, yaw_rate,
         #   reception_time,
+        #   frame_number,
         # ]
         self.tracked_object: dict[str, list] = {}
         self.tracked_object_lock = threading.Lock()
@@ -110,6 +117,11 @@ class ViconInterface:
         if len(packet) < 5:
             return
 
+        frame_number = int.from_bytes(
+            packet[0:4],
+            byteorder="little",
+        )
+
         number_of_items = packet[4]
         byte_offset = 5
 
@@ -137,11 +149,12 @@ class ViconInterface:
 
             # Item ID zero represents a tracked object.
             if item_id == 0:
-                self._process_tracked_object(item_data)
+                self._process_tracked_object(item_data, frame_number)
 
     def _process_tracked_object(
         self,
         item_data: bytes,
+        frame_number: int,
     ) -> None:
         """Parse and store one tracked-object item."""
 
@@ -188,11 +201,12 @@ class ViconInterface:
                 yaw_rate = 0.0
 
             else:
-                previous_time = previous_data[12]
+                previous_frame = previous_data[13]
 
-                dt = reception_time - previous_time
+                frame_delta = (frame_number - previous_frame) & 0xFFFFFFFF
+                dt = frame_delta / self.vicon_frame_rate
 
-                if dt > 0:
+                if 0 < frame_delta < 0x80000000:
                     x_velocity = (x - previous_data[0]) / dt
                     y_velocity = (y - previous_data[1]) / dt
                     z_velocity = (z - previous_data[2]) / dt
@@ -236,6 +250,7 @@ class ViconInterface:
                 pitch_rate,
                 yaw_rate,
                 reception_time,
+                frame_number,
             ]
 
             self.have_recv_packet = True
@@ -312,9 +327,11 @@ class ViconProvider:
         self,
         udp_ip: str = "0.0.0.0",
         udp_port: int = 51001,
+        vicon_frame_rate: float = DEFAULT_VICON_FRAME_RATE,
     ) -> None:
         self._udp_ip = udp_ip
         self._udp_port = udp_port
+        self._vicon_frame_rate = vicon_frame_rate
 
         self._interface: ViconInterface | None = None
         self._receiver_thread: threading.Thread | None = None
@@ -337,6 +354,7 @@ class ViconProvider:
             interface = ViconInterface(
                 udp_ip=self._udp_ip,
                 udp_port=self._udp_port,
+                vicon_frame_rate=self._vicon_frame_rate,
             )
 
             receiver_thread = threading.Thread(
