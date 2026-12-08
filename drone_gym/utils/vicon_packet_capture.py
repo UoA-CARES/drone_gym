@@ -20,27 +20,69 @@ import struct
 import threading
 import time
 
-
 _PACKET_FIELDS = (
-    "packet_seq", "utc_received", "recv_wall_ns", "recv_mono_ns",
-    "sender_ip", "sender_port", "packet_bytes", "frame_number",
-    "reported_items", "decoded_objects", "unknown_items", "frame_delta",
-    "candidate_missing_frames", "trailing_bytes", "parse_error",
+    "packet_seq",
+    "utc_received",
+    "recv_wall_ns",
+    "recv_mono_ns",
+    "sender_ip",
+    "sender_port",
+    "packet_bytes",
+    "frame_number",
+    "reported_items",
+    "decoded_objects",
+    "unknown_items",
+    "frame_delta",
+    "candidate_missing_frames",
+    "trailing_bytes",
+    "parse_error",
 )
 _OBJECT_FIELDS = (
-    "packet_seq", "utc_received", "recv_mono_ns", "frame_number",
-    "item_index", "object_name", "x_mm", "y_mm", "z_mm",
-    "x_m", "y_m", "z_m", "rot_x_rad", "rot_y_rad", "rot_z_rad",
-    "dt_s", "vx_est_m_s", "vy_est_m_s", "vz_est_m_s",
-    "rot_x_rate_est_rad_s", "rot_y_rate_est_rad_s", "rot_z_rate_est_rad_s",
-    "object_frame_delta", "candidate_missing_object_frames", "non_finite_pose",
+    "packet_seq",
+    "utc_received",
+    "recv_mono_ns",
+    "frame_number",
+    "item_index",
+    "object_name",
+    "x_mm",
+    "y_mm",
+    "z_mm",
+    "x_m",
+    "y_m",
+    "z_m",
+    "rot_x_rad",
+    "rot_y_rad",
+    "rot_z_rad",
+    "dt_s",
+    "recv_dt_s",
+    "vicon_frame_rate_hz",
+    "vx_est_m_s",
+    "vy_est_m_s",
+    "vz_est_m_s",
+    "rot_x_rate_est_rad_s",
+    "rot_y_rate_est_rad_s",
+    "rot_z_rate_est_rad_s",
+    "object_frame_delta",
+    "candidate_missing_object_frames",
+    "non_finite_pose",
 )
 
 
 class ViconPacketCapture:
     """One recorder per ViconInterface/socket, shared by all drones."""
 
-    def __init__(self, directory: str = "flight_debug_logs", max_packets: int = 10000):
+    def __init__(
+        self,
+        directory: str = "flight_debug_logs",
+        max_packets: int = 10000,
+        *,
+        vicon_frame_rate: float,
+    ):
+        if not math.isfinite(vicon_frame_rate) or vicon_frame_rate <= 0:
+            raise ValueError("Vicon frame rate must be finite and positive")
+
+        self.vicon_frame_rate = vicon_frame_rate
+
         directory_path = Path(directory)
         directory_path.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
@@ -48,7 +90,9 @@ class ViconPacketCapture:
         self.packet_path = directory_path / f"vicon_packets_{stamp}.csv"
         self.object_path = directory_path / f"vicon_objects_{stamp}.csv"
 
-        self.queue: Queue[tuple[int, int, int, bytes, str, int]] = Queue(maxsize=max_packets)
+        self.queue: Queue[tuple[int, int, int, bytes, str, int]] = Queue(
+            maxsize=max_packets
+        )
         self._closing = threading.Event()
         self._accepting = True
         self._close_lock = threading.Lock()
@@ -62,16 +106,22 @@ class ViconPacketCapture:
         self.writer_error: str | None = None
         self._thread.start()
 
-    def record(self, packet: bytes, sender: tuple[str, int],
-               recv_mono_ns: int, recv_wall_ns: int) -> None:
+    def record(
+        self,
+        packet: bytes,
+        sender: tuple[str, int],
+        recv_mono_ns: int,
+        recv_wall_ns: int,
+    ) -> None:
         """Called from recvfrom() thread: bounded, no disk I/O or decoding."""
         if not self._accepting:
             return
         self.received += 1
         sequence = self.received
         try:
-            self.queue.put_nowait((sequence, recv_mono_ns, recv_wall_ns,
-                                   packet, sender[0], sender[1]))
+            self.queue.put_nowait(
+                (sequence, recv_mono_ns, recv_wall_ns, packet, sender[0], sender[1])
+            )
         except Full:
             # Never block the receiver or control loop to save diagnostics.
             self.queue_dropped += 1
@@ -80,9 +130,11 @@ class ViconPacketCapture:
         last_pose: dict[str, tuple[int, tuple[float, ...], int]] = {}
         last_frame: int | None = None
         try:
-            with (self.raw_path.open("wb") as raw,
-                  self.packet_path.open("w", newline="", encoding="utf-8") as pf,
-                  self.object_path.open("w", newline="", encoding="utf-8") as of):
+            with (
+                self.raw_path.open("wb") as raw,
+                self.packet_path.open("w", newline="", encoding="utf-8") as pf,
+                self.object_path.open("w", newline="", encoding="utf-8") as of,
+            ):
                 raw.write(b"VICONUDP1\n")
                 packet_writer = csv.DictWriter(pf, fieldnames=_PACKET_FIELDS)
                 object_writer = csv.DictWriter(of, fieldnames=_OBJECT_FIELDS)
@@ -108,25 +160,36 @@ class ViconPacketCapture:
                     frame, frame_delta, missing, metadata, objects, error = (
                         self._decode_packet(packet, last_frame)
                     )
-                    if frame is not None and frame_delta is not None and 0 < frame_delta < 0x80000000:
+                    if (
+                        frame is not None
+                        and frame_delta is not None
+                        and 0 < frame_delta < 0x80000000
+                    ):
                         last_frame = frame
                     elif frame is not None and last_frame is None:
                         last_frame = frame
 
-                    packet_writer.writerow({
-                        "packet_seq": seq, "utc_received": utc,
-                        "recv_wall_ns": wall_ns, "recv_mono_ns": mono_ns,
-                        "sender_ip": sender_ip, "sender_port": sender_port,
-                        "packet_bytes": len(packet),
-                        "frame_number": frame if frame is not None else "",
-                        "reported_items": metadata["reported_items"],
-                        "decoded_objects": len(objects),
-                        "unknown_items": metadata["unknown_items"],
-                        "frame_delta": frame_delta if frame_delta is not None else "",
-                        "candidate_missing_frames": missing,
-                        "trailing_bytes": metadata["trailing_bytes"],
-                        "parse_error": error,
-                    })
+                    packet_writer.writerow(
+                        {
+                            "packet_seq": seq,
+                            "utc_received": utc,
+                            "recv_wall_ns": wall_ns,
+                            "recv_mono_ns": mono_ns,
+                            "sender_ip": sender_ip,
+                            "sender_port": sender_port,
+                            "packet_bytes": len(packet),
+                            "frame_number": frame if frame is not None else "",
+                            "reported_items": metadata["reported_items"],
+                            "decoded_objects": len(objects),
+                            "unknown_items": metadata["unknown_items"],
+                            "frame_delta": (
+                                frame_delta if frame_delta is not None else ""
+                            ),
+                            "candidate_missing_frames": missing,
+                            "trailing_bytes": metadata["trailing_bytes"],
+                            "parse_error": error,
+                        }
+                    )
                     if error:
                         self.parse_errors += 1
 
@@ -137,16 +200,33 @@ class ViconPacketCapture:
                         rot = values[3:]
                         estimates = [""] * 6
                         dt_s = ""
+                        recv_dt_s = ""
                         object_frame_delta = ""
                         missing_object = 0
+
                         previous = last_pose.get(name)
                         valid = all(math.isfinite(v) for v in values)
+
                         if previous is not None and frame is not None:
                             prev_mono, prev_values, prev_frame = previous
-                            delta_ns = mono_ns - prev_mono
-                            if delta_ns > 0:
-                                dt = delta_ns / 1e9
+
+                            # Host-side reception interval.
+                            recv_dt_s = (mono_ns - prev_mono) / 1e9
+
+                            # Vicon measurement frame difference.
+                            delta = (frame - prev_frame) & 0xFFFFFFFF
+
+                            if delta < 0x80000000:
+                                object_frame_delta = delta
+
+                                if 1 < delta < 1000:
+                                    missing_object = delta - 1
+
+                            # Only differentiate forward-moving frames.
+                            if 0 < delta < 0x80000000:
+                                dt = delta / self.vicon_frame_rate
                                 dt_s = dt
+
                                 if valid and all(math.isfinite(v) for v in prev_values):
                                     estimates = [
                                         (values[i] - prev_values[i]) / dt / 1000.0
@@ -155,35 +235,41 @@ class ViconPacketCapture:
                                         self._angle_diff(values[i], prev_values[i]) / dt
                                         for i in range(3, 6)
                                     ]
-                            delta = (frame - prev_frame) & 0xFFFFFFFF
-                            if delta < 0x80000000:
-                                object_frame_delta = delta
-                                if 1 < delta < 1000:
-                                    missing_object = delta - 1
 
                         if valid and frame is not None:
                             last_pose[name] = (mono_ns, values, frame)
 
-                        object_writer.writerow({
-                            "packet_seq": seq, "utc_received": utc,
-                            "recv_mono_ns": mono_ns, "frame_number": frame,
-                            "item_index": item_index, "object_name": name,
-                            "x_mm": xyz[0], "y_mm": xyz[1], "z_mm": xyz[2],
-                            "x_m": xyz[0] / 1000.0,
-                            "y_m": xyz[1] / 1000.0,
-                            "z_m": xyz[2] / 1000.0,
-                            "rot_x_rad": rot[0], "rot_y_rad": rot[1],
-                            "rot_z_rad": rot[2], "dt_s": dt_s,
-                            "vx_est_m_s": estimates[0],
-                            "vy_est_m_s": estimates[1],
-                            "vz_est_m_s": estimates[2],
-                            "rot_x_rate_est_rad_s": estimates[3],
-                            "rot_y_rate_est_rad_s": estimates[4],
-                            "rot_z_rate_est_rad_s": estimates[5],
-                            "object_frame_delta": object_frame_delta,
-                            "candidate_missing_object_frames": missing_object,
-                            "non_finite_pose": not valid,
-                        })
+                        object_writer.writerow(
+                            {
+                                "packet_seq": seq,
+                                "utc_received": utc,
+                                "recv_mono_ns": mono_ns,
+                                "frame_number": frame,
+                                "item_index": item_index,
+                                "object_name": name,
+                                "x_mm": xyz[0],
+                                "y_mm": xyz[1],
+                                "z_mm": xyz[2],
+                                "x_m": xyz[0] / 1000.0,
+                                "y_m": xyz[1] / 1000.0,
+                                "z_m": xyz[2] / 1000.0,
+                                "rot_x_rad": rot[0],
+                                "rot_y_rad": rot[1],
+                                "rot_z_rad": rot[2],
+                                "dt_s": dt_s,
+                                "recv_dt_s": recv_dt_s,
+                                "vicon_frame_rate_hz": self.vicon_frame_rate,
+                                "vx_est_m_s": estimates[0],
+                                "vy_est_m_s": estimates[1],
+                                "vz_est_m_s": estimates[2],
+                                "rot_x_rate_est_rad_s": estimates[3],
+                                "rot_y_rate_est_rad_s": estimates[4],
+                                "rot_z_rate_est_rad_s": estimates[5],
+                                "object_frame_delta": object_frame_delta,
+                                "candidate_missing_object_frames": missing_object,
+                                "non_finite_pose": not valid,
+                            }
+                        )
                     self.written += 1
                     if time.monotonic() - last_flush >= 0.5:
                         raw.flush()
@@ -228,7 +314,7 @@ class ViconPacketCapture:
             if offset + size > len(packet):
                 error = f"truncated_item_{index}_id_{item_id}_size_{size}"
                 break
-            item = packet[offset:offset + size]
+            item = packet[offset : offset + size]
             offset += size
             if item_id != 0:
                 meta["unknown_items"] += 1
@@ -255,5 +341,6 @@ class ViconPacketCapture:
             f"[ViconCapture] received={self.received} written={self.written} "
             f"queue_dropped={self.queue_dropped} parse_errors={self.parse_errors} "
             f"writer_alive={self._thread.is_alive()} writer_error={self.writer_error} "
-            f"raw={self.raw_path} objects={self.object_path}", flush=True
+            f"raw={self.raw_path} objects={self.object_path}",
+            flush=True,
         )
