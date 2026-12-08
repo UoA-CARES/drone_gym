@@ -26,6 +26,8 @@ FIELDS = (
     "vx_m_s",
     "vy_m_s",
     "vz_m_s",
+    "roll_deg",
+    "pitch_deg",
     "yaw_deg",
     "target_z_m",
     "range_z_m",

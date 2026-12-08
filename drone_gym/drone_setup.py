@@ -1361,6 +1361,8 @@ class DroneSetup:
     def _setup_flight_extra_logging(self) -> None:
         cfg = LogConfig(name="FlightExtra", period_in_ms=200)
         cfg.add_variable("stateEstimate.yaw", "float")
+        cfg.add_variable("stateEstimate.roll", "float")
+        cfg.add_variable("stateEstimate.pitch", "float")
         cfg.add_variable("ctrltarget.z", "float")
         cfg.add_variable("range.zrange", "uint16_t")
         cfg.add_variable("stabilizer.thrust", "float")
@@ -1379,6 +1381,8 @@ class DroneSetup:
             self.flight_telemetry.record(
                 "extra",
                 cf_timestamp_ms=timestamp,
+                roll_deg=data["stateEstimate.roll"],
+                pitch_deg=data["stateEstimate.pitch"],
                 yaw_deg=data["stateEstimate.yaw"],
                 target_z_m=data["ctrltarget.z"],
                 range_z_m=data["range.zrange"] / 1000.0,
