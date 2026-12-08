@@ -76,6 +76,8 @@ class Drone(DroneSetup):
             self._setup_battery_logging()
             self._setup_velocity_logging()
 
+            self._run_battery_health_check()
+
             # Signal that hardware is ready
             self.hardware_ready_event.set()
             print(
@@ -86,6 +88,38 @@ class Drone(DroneSetup):
         except Exception as e:
             print(f"[{self.agent_id}] Failed to initialize Crazyflie: {str(e)}")
             return False
+
+
+    def _run_battery_health_check(self) -> None:
+        """Test battery voltage sag to determine battery health."""
+
+        # Reference:
+        # https://www.bitcraze.io/2021/02/experimental-battery-testing-feature/
+        # (Accessed: 7 December 2026)
+        try:
+            self.cf.param.set_value("health.startBatTest", 1)
+
+            time.sleep(0.5) # Use suggested time in blog linked above.
+            battery_pass = self.cf.param.get_value("health.batteryPass")
+            voltage_sag = self.cf.param.get_value("health.batterySag")
+
+            if battery_pass:
+                print(
+                    f"[{self.agent_id}] Battery passed health check "
+                    f"(voltage sag = {voltage_sag})."
+                )
+            else:
+                print(
+                    f"[{self.agent_id}] Battery failed health check (voltage sag = {voltage_sag})."
+                )
+
+        except KeyError as exc:
+            print(
+                f"[{self.agent_id}] Battery health check failed: Could not access parameter {exc}"
+            )
+        except Exception as exc:
+            print(f"[{self.agent_id}] Could not check the battery's voltage sag: {exc}")
+
 
     def _param_deck_flow(self, _, value_str) -> None:
         """Callback for deck detection"""
