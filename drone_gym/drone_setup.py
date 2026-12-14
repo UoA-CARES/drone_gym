@@ -388,6 +388,7 @@ class DroneSetup:
                 )
 
                 self._position_source_started = True
+                self.position_history.clear()
                 return True
 
             except Exception as exc:

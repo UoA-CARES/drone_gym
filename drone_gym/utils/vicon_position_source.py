@@ -207,38 +207,37 @@ class ViconInterface:
                 previous_measurement_timestamp = previous_data[14]
 
                 frame_delta = (frame_number - previous_frame) & 0xFFFFFFFF
+
+                # Ignore duplicate frames
+                if frame_delta == 0:
+                    return
+
+                # Ignore out of order or ambiguous frame numbers
+                if frame_delta >= 0x80000000:
+                    return
+
                 dt = frame_delta / self.vicon_frame_rate
                 measurement_timestamp = previous_measurement_timestamp + dt
 
-                if 0 < frame_delta < 0x80000000:
-                    x_velocity = (x - previous_data[0]) / dt
-                    y_velocity = (y - previous_data[1]) / dt
-                    z_velocity = (z - previous_data[2]) / dt
+                x_velocity = (x - previous_data[0]) / dt
+                y_velocity = (y - previous_data[1]) / dt
+                z_velocity = (z - previous_data[2]) / dt
 
-                    roll_rate = self._angular_rate(
-                        current_angle=roll,
-                        previous_angle=previous_data[3],
-                        dt=dt,
-                    )
-                    pitch_rate = self._angular_rate(
-                        current_angle=pitch,
-                        previous_angle=previous_data[4],
-                        dt=dt,
-                    )
-                    yaw_rate = self._angular_rate(
-                        current_angle=yaw,
-                        previous_angle=previous_data[5],
-                        dt=dt,
-                    )
-
-                else:
-                    x_velocity = 0.0
-                    y_velocity = 0.0
-                    z_velocity = 0.0
-
-                    roll_rate = 0.0
-                    pitch_rate = 0.0
-                    yaw_rate = 0.0
+                roll_rate = self._angular_rate(
+                    current_angle=roll,
+                    previous_angle=previous_data[3],
+                    dt=dt,
+                )
+                pitch_rate = self._angular_rate(
+                    current_angle=pitch,
+                    previous_angle=previous_data[4],
+                    dt=dt,
+                )
+                yaw_rate = self._angular_rate(
+                    current_angle=yaw,
+                    previous_angle=previous_data[5],
+                    dt=dt,
+                )
 
             self.tracked_object[name] = [
                 x,
