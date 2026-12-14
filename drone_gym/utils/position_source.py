@@ -8,12 +8,24 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class PositionSample:
-    """One position measurement in metres in the drone_gym world frame."""
+    """
+    One position measurement in metres in the
+    drone_gym world frame.
+
+    timestamp:
+        Host monotonic timestamp associated with
+        receiving the measurement.
+
+    measurement_timestamp:
+        Optional source-specific measurement time
+        in seconds, used for position differentiation.
+    """
 
     x: float
     y: float
     z: float
     timestamp: float
+    measurement_timestamp: float | None = None
 
     @classmethod
     def now(
@@ -21,12 +33,14 @@ class PositionSample:
         x: float,
         y: float,
         z: float,
+        measurement_timestamp: float | None = None,
     ) -> PositionSample:
         return cls(
             x=float(x),
             y=float(y),
             z=float(z),
             timestamp=time.monotonic(),
+            measurement_timestamp=measurement_timestamp,
         )
 
     def as_dict(self) -> dict[str, float]:
@@ -38,6 +52,14 @@ class PositionSample:
 
     def as_list(self) -> list[float]:
         return [self.x, self.y, self.z]
+
+    @property
+    def velocity_timestamp(self) -> float:
+        """Return the timestamp used for calculating velocity."""
+        if self.measurement_timestamp is not None:
+            return self.measurement_timestamp
+
+        return self.timestamp
 
 
 PositionCallback = Callable[[PositionSample], None]
@@ -63,6 +85,7 @@ class PositionSource(ABC):
         This method must initiate any source-specific background work and return.
         It must not remain blocked for the lifetime of the source.
         """
+
     @abstractmethod
     def stop(self) -> None:
         """Stop publishing and release source-specific resources."""

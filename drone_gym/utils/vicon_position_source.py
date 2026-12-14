@@ -12,7 +12,7 @@ from drone_gym.utils.position_source import (
     PositionSource,
 )
 
-ViconSnapshot = tuple[list[float], float]
+ViconSnapshot = tuple[list[float], float, float]
 DEFAULT_VICON_FRAME_RATE = 100.0
 
 
@@ -70,6 +70,7 @@ class ViconInterface:
         #   roll_rate, pitch_rate, yaw_rate,
         #   reception_time,
         #   frame_number,
+        #   measurement_timestamp,
         # ]
         self.tracked_object: dict[str, list] = {}
         self.tracked_object_lock = threading.Lock()
@@ -195,6 +196,7 @@ class ViconInterface:
                 x_velocity = 0.0
                 y_velocity = 0.0
                 z_velocity = 0.0
+                measurement_timestamp = 0.0
 
                 roll_rate = 0.0
                 pitch_rate = 0.0
@@ -202,9 +204,11 @@ class ViconInterface:
 
             else:
                 previous_frame = previous_data[13]
+                previous_measurement_timestamp = previous_data[14]
 
                 frame_delta = (frame_number - previous_frame) & 0xFFFFFFFF
                 dt = frame_delta / self.vicon_frame_rate
+                measurement_timestamp = previous_measurement_timestamp + dt
 
                 if 0 < frame_delta < 0x80000000:
                     x_velocity = (x - previous_data[0]) / dt
@@ -251,6 +255,7 @@ class ViconInterface:
                 yaw_rate,
                 reception_time,
                 frame_number,
+                measurement_timestamp,
             ]
 
             self.have_recv_packet = True
@@ -278,23 +283,25 @@ class ViconInterface:
 
         The reception_time indicates when that Vicon measurement was received.
         It lets ViconPositionSource avoid repeatedly publishing an old value.
+        The measurement_timestamp indicates when the Vicon measurement was taken.
         """
 
         with self.tracked_object_lock:
             object_data = self.tracked_object.get(name)
 
-            if object_data is None:
-                return None
+        if object_data is None:
+            return None
 
-            position = [
-                float(object_data[0]),
-                float(object_data[1]),
-                float(object_data[2]),
-            ]
+        position = [
+            float(object_data[0]),
+            float(object_data[1]),
+            float(object_data[2]),
+        ]
 
-            reception_time = object_data[12]
+        reception_time = object_data[12]
+        measurement_timestamp = object_data[14]
 
-        return position, reception_time
+        return position, reception_time, measurement_timestamp
 
     def end(self) -> None:
         """
@@ -586,7 +593,7 @@ class ViconPositionSource(PositionSource):
             snapshot = self._provider.get_position_snapshot(self._object_name)
 
             if snapshot is not None:
-                position, reception_time = snapshot
+                position, reception_time, measurement_time = snapshot
 
                 # Only publish when the underlying Vicon receiver has
                 # received a genuinely new measurement.
@@ -607,6 +614,7 @@ class ViconPositionSource(PositionSource):
                                     y=position[1],
                                     z=position[2],
                                     timestamp=reception_time,
+                                    measurement_timestamp=measurement_time,
                                 )
                             )
 

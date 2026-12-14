@@ -334,7 +334,7 @@ class DroneSetup:
 
             self.position_history.append(
                 (
-                    sample.timestamp,
+                    sample.velocity_timestamp,
                     position.copy(),
                 )
             )
