@@ -176,7 +176,25 @@ class MarlDroneEnvironment(ParallelEnv):
             dtype=np.float32,
         )
 
-        self._create_drones()
+        try:
+            self._create_drones()
+
+        except Exception:
+            if not self.use_simulator:
+                print(
+                    "[MARL ENV] Drone initialisation failed. "
+                    "Stopping all previously initialised drones."
+                )
+
+                for agent, drone in self.drones.items():
+                    try:
+                        drone.stop()
+                    except Exception as exc:
+                        print(f"[MARL ENV] Error stopping " f"{agent}: {exc}")
+
+                self.drones.clear()
+
+            raise
 
         self.reset_planner = ResetPlanner(
             lambda: self.drones,

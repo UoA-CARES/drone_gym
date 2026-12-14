@@ -202,14 +202,13 @@ class DroneSetup:
         # Wait for position system to stabilize
         if not self.position_ready_event.wait(timeout=10):
             if not self.simulation:
-                print(
-                    f"[{self.agent_id}] ERROR: No valid position "
-                    "received. Aborting physical drone startup."
-                )
-
                 self._signal_stop_to_all_threads()
                 self._join_all_threads()
-                return
+
+                raise RuntimeError(
+                    f"[{self.agent_id}] No valid position received. "
+                    "Aborting physical drone startup."
+                )
 
             print(f"[{self.agent_id}] WARNING: " "Position system may not be ready")
         else:

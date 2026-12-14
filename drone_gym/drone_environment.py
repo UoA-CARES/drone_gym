@@ -146,7 +146,26 @@ class DroneEnvironment(ABC):
         # full simulator restart (across the environment's whole lifetime).
         self.sim_full_restart_count = 0
 
-        self._create_drones()
+        try:
+            self._create_drones()
+
+        except Exception:
+            if not self.use_simulator:
+                print(
+                    "[SARL ENV] Drone initialisation failed. "
+                    "Stopping all previously initialised drones."
+                )
+
+                for drone_name, drone in self._iter_drones():
+                    try:
+                        drone.stop()
+                    except Exception as exc:
+                        print(f"[SARL ENV] Error stopping " f"{drone_name}: {exc}")
+
+                self.rl_drones.clear()
+                self.expert_drones.clear()
+
+            raise
 
         self.reset_planner = ResetPlanner(
             self._get_drone_mapping,
