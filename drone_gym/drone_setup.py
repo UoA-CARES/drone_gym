@@ -366,9 +366,6 @@ class DroneSetup:
 
     def _start_position_tracking(self) -> bool:
         """Start the configured position source."""
-        self.position_ready_event.clear()
-        self.last_position_update_time = None
-        self.last_velocity_calculation_time = 0.0
 
         with self._position_source_lock:
             if self._position_source_started:
@@ -377,6 +374,13 @@ class DroneSetup:
                     f"{self.position_source.name} is already running"
                 )
                 return True
+            with self.velocity_calculation_lock:
+                self.calculated_velocity = {"x": 0.0, "y": 0.0, "z": 0.0}
+            self.last_velocity_calculation_time = 0.0
+
+            with self.position_lock:
+                self.position_history.clear()
+                self.last_position_update_time = None
             try:
                 print(
                     f"[{self.agent_id}] Starting position source: "
@@ -386,9 +390,7 @@ class DroneSetup:
                 self.position_source.start(
                     callback=self._handle_position_sample,
                 )
-
                 self._position_source_started = True
-                self.position_history.clear()
                 return True
 
             except Exception as exc:
@@ -417,6 +419,7 @@ class DroneSetup:
                 )
 
             finally:
+                self.position_ready_event.clear()
                 self._position_source_started = False
 
     def _monitor_position_source(self) -> None:
