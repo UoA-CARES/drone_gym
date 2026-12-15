@@ -146,6 +146,8 @@ class DroneSetup:
         self.safety_thread = None
         self.in_boundaries = True
         self.emergency_event = Event()
+        self.emergency_lock = threading.Lock()
+        self.emergency_reason: str | None = None
         self.safety_thread_active = False
         self.safety_thread_rate = 1 / 50.0  # 50Hz safety check rate
 
@@ -274,7 +276,9 @@ class DroneSetup:
                     print(
                         f"[{self.agent_id}] BOUNDARY VIOLATION: Position {current_pos} exceeds limits {self.boundaries}"
                     )
-                    self._execute_emergency_stop()
+                    self._execute_emergency_stop(
+                        reason="Hard boundary violation detected"
+                    )
                     break
                 self.in_boundaries = True
                 self._monitor_position_source()
@@ -286,19 +290,23 @@ class DroneSetup:
 
         print(f"[{self.agent_id}] Boundary monitoring thread stopped")
 
-    def _execute_emergency_stop(self) -> None:
-        """Signal an emergency; the main thread handles landing."""
-        if self.emergency_event.is_set():
-            return
+    def _execute_emergency_stop(
+        self,
+        reason: str = "Unspecified emergency",
+    ) -> None:
+        """Latch an emergency and stop normal motion control."""
 
-        # Signal immediately so other control loops stop.
-        self.emergency_event.set()
+        with self.emergency_lock:
+            if self.emergency_event.is_set():
+                return
 
-        print(f"[{self.agent_id}] Emergency stop event triggered!!!")
+            self.emergency_reason = reason
 
-        # Prevent controllers from producing new motion commands.
-        self.position_controller_active = False
-        self.velocity_controller_active = False
+            self.position_controller_active = False
+            self.velocity_controller_active = False
+
+            self.emergency_event.set()
+        print(f"[{self.agent_id}] EMERGENCY: {reason}")
 
     def is_running(self) -> bool:
         """Check if the drone is running"""
@@ -960,7 +968,9 @@ class DroneSetup:
         self.at_reset_position.clear()
 
     def clear_emergency_event(self) -> None:
-        self.emergency_event.clear()
+        with self.emergency_lock:
+            self.emergency_reason = None
+            self.emergency_event.clear()
 
     def _calculate_pid_velocity(
         self, error: dict[str, float], dt: float
