@@ -48,14 +48,15 @@ class Drone(DroneSetup):
         self.vicon_counts = Counter()
         self.vicon_last_issue = None
         self.vicon_stale = True
+        # User defined fatal timeout for period without position updates (in seconds)
         self.vicon_timeout = 0.25
         # NOTE: This needs to be configured with the Vicon position update rate, number of drones
         # and the rate at which the Crazyradio can handle the EKF updates.
-        self.vicon_send_period = 1.0 / 40.0
+        self.vicon_drone_ekf_send_period = 1.0 / 40.0
 
         # EKF transmission bookkeeping
-        self.vicon_last_sent_time = None
-        self.vicon_last_send_attempt = None
+        self.vicon_drone_ekf_last_sent_time = None
+        self.vicon_drone_ekf_last_send_attempt = None
 
         super().__init__(
             boundaries=boundaries,
@@ -198,12 +199,13 @@ class Drone(DroneSetup):
         now = time.monotonic()
 
         if (
-            self.vicon_last_send_attempt is not None
-            and now - self.vicon_last_send_attempt < self.vicon_send_period
+            self.vicon_drone_ekf_last_send_attempt is not None
+            and now - self.vicon_drone_ekf_last_send_attempt
+            < self.vicon_drone_ekf_send_period
         ):
             return
 
-        self.vicon_last_send_attempt = now
+        self.vicon_drone_ekf_last_send_attempt = now
 
         # Forward the accepted measurement to the EKF.
         try:
@@ -219,34 +221,40 @@ class Drone(DroneSetup):
             return
 
         self.vicon_counts["sent"] += 1
-        self.vicon_last_sent_time = time.monotonic()
+        self.vicon_drone_ekf_last_sent_time = time.monotonic()
 
     def _monitor_position_source(self) -> None:
-        """Record Vicon dropouts and recoveries."""
+        """Monitor Vicon freshness and record tracking faults."""
 
         with self.position_lock:
             last_update = self.last_position_update_time
+            age = None if last_update is None else time.monotonic() - last_update
 
-        now = time.monotonic()
+        stale = (
+            age is None
+            or not math.isfinite(age)
+            or age < 0.0
+            or age >= self.vicon_timeout
+        )
 
-        stale = last_update is None or now - last_update > self.vicon_timeout
+        # Record diagnostic state transitions.
+        if stale != self.vicon_stale:
+            self.vicon_stale = stale
 
-        # Only act on a state transition.
-        if stale == self.vicon_stale:
-            return
+            if stale:
+                self.vicon_counts["dropouts"] += 1
+                self.vicon_last_issue = "vicon_stale"
 
-        self.vicon_stale = stale
+                print(f"[{self.agent_id}] error: " "Vicon position is stale")
 
+            else:
+                self.vicon_counts["recoveries"] += 1
+
+                print(f"[{self.agent_id}] " "Vicon position updates resumed")
+
+        # Report the fatal fault independently of diagnostics.
         if stale:
-            self.vicon_counts["dropouts"] += 1
-            self.vicon_last_issue = "vicon_stale"
-
-            print(f"[{self.agent_id}] WARNING: " "Vicon position is stale")
-
-        else:
-            self.vicon_counts["recoveries"] += 1
-
-            print(f"[{self.agent_id}] " "Vicon position updates resumed")
+            self._execute_emergency_stop(reason="Vicon tracking lost")
 
     def get_vicon_diagnostics(self) -> dict:
         """Return the current Vicon positioning diagnostics."""
@@ -259,11 +267,16 @@ class Drone(DroneSetup):
 
         return {
             "position_age": age,
-            "position_stale": (age is None or age > self.vicon_timeout),
+            "position_stale": (
+                age is None
+                or not math.isfinite(age)
+                or age < 0.0
+                or age >= self.vicon_timeout
+            ),
             "last_sent_age": (
                 None
-                if self.vicon_last_sent_time is None
-                else now - self.vicon_last_sent_time
+                if self.vicon_drone_ekf_last_sent_time is None
+                else now - self.vicon_drone_ekf_last_sent_time
             ),
             "last_issue": self.vicon_last_issue,
             "counts": dict(self.vicon_counts),

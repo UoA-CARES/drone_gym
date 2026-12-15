@@ -220,24 +220,30 @@ class DroneSetup:
 
         # Start safety monitoring last
         self.safety_thread_active = True
-        self.safety_thread = threading.Thread(target=self._check_boundaries)
+        self.safety_thread = threading.Thread(target=self._safety_monitor_loop)
         self.safety_thread.start()
 
         print(f"[{self.agent_id}] All threads started successfully with coordination")
 
-    def _check_boundaries(self) -> None:
-        """Monitor drone boundaries with safety checks for valid position data"""
-        print(f"[{self.agent_id}] Boundary monitoring thread started")
+    def _safety_monitor_loop(self) -> None:
+        """
+        Monitor drone boundaries with safety checks for valid position data.
+        If the drone exceeds boundaries, an emergency stop is triggered.
+        Monitors position readiness and ensures that the position system is
+        stable before performing boundary checks.
+        """
+        print(f"[{self.agent_id}] Safety monitoring thread started")
 
         # Wait for position system to be ready before checking boundaries
         if not self.position_ready_event.wait(timeout=15):
             print(
-                f"[{self.agent_id}] WARNING: Starting boundary check without confirmed position data"
+                f"[{self.agent_id}] WARNING: No valid position received."
+                "Safety monitoring may not function correctly."
             )
 
         # Additional startup delay to let system stabilize
         time.sleep(2)
-        print(f"[{self.agent_id}] Boundary checking now active")
+        print(f"[{self.agent_id}] Safety monitoring now active")
 
         while self.is_running() and self.safety_thread_active:
             try:
@@ -246,25 +252,26 @@ class DroneSetup:
 
                 # Safety check: only monitor boundaries if position system is ready
                 if not self.position_ready_event.is_set():
-                    time.sleep(0.1)
+                    time.sleep(self.safety_thread_rate)
                     continue
+
+                # Monitor position source for any source-specific issues
+                # (e.g., Position freshness, connection status, etc.)
+                self._monitor_position_source()
 
                 # Check if position is within boundaries for each axis
                 with self.position_lock:
                     current_pos = self.position.copy()
 
-                # Additional safety: skip check if position is clearly invalid (all zeros)
-                if (
-                    current_pos["x"] == 0.0
-                    and current_pos["y"] == 0.0
-                    and current_pos["z"] == 0.0
-                ):
-                    time.sleep(0.01)
+                # Skip check if position is clearly invalid (all zeros)
+                if all(value == 0.0 for value in current_pos.values()):
+                    time.sleep(self.safety_thread_rate)
                     continue
 
                 x_in_bounds = self.boundaries["x"] >= abs(current_pos["x"])
                 y_in_bounds = self.boundaries["y"] >= abs(current_pos["y"])
                 # z_in_bounds = self.boundaries["z_min"] <= current_pos["z"] <= self.boundaries["z_max"]
+                # Currently only checking upper bound for z as min bound will interfere with takeoff and landing
                 z_in_bounds = current_pos["z"] <= self.boundaries["z_max"]
 
                 # Set in_boundaries status
@@ -281,14 +288,13 @@ class DroneSetup:
                     )
                     break
                 self.in_boundaries = True
-                self._monitor_position_source()
 
                 time.sleep(self.safety_thread_rate)
             except Exception as e:
-                print(f"[{self.agent_id}] Error in boundary checking: {str(e)}")
+                print(f"[{self.agent_id}] Error in safety monitoring: {str(e)}")
                 time.sleep(0.1)
 
-        print(f"[{self.agent_id}] Boundary monitoring thread stopped")
+        print(f"[{self.agent_id}] Safety monitoring thread stopped")
 
     def _execute_emergency_stop(
         self,
@@ -715,9 +721,9 @@ class DroneSetup:
     def move(self) -> None:
         self.send_command({"move": True})
 
-    def start_boundary_monitoring(self) -> None:
-        """Start the boundary monitoring thread for safety checks"""
-        print(f"[{self.agent_id} - DroneSetup] Entering start boundary function")
+    def start_safety_monitoring(self) -> None:
+        """Start the safety monitoring thread for safety checks"""
+        print(f"[{self.agent_id} - DroneSetup] Entering start monitoring function")
         # Wait for position system to stabilize
         if not self.position_ready_event.wait(timeout=10):
             print(f"[{self.agent_id}] WARNING: Position system may not be ready")
@@ -728,22 +734,22 @@ class DroneSetup:
 
         if not self.safety_thread_active:
             self.safety_thread_active = True
-            self.safety_thread = threading.Thread(target=self._check_boundaries)
+            self.safety_thread = threading.Thread(target=self._safety_monitor_loop)
             self.safety_thread.start()
-            print(f"[{self.agent_id}] Boundary monitoring started")
+            print(f"[{self.agent_id}] Safety monitoring started")
         else:
-            print(f"[{self.agent_id}] Boundary monitoring already active")
+            print(f"[{self.agent_id}] Safety monitoring already active")
 
-    def stop_boundary_monitoring(self) -> None:
-        """Stop the boundary monitoring thread for safety checks"""
-        print(f"[{self.agent_id} - DroneSetup] Entering stop boundary function")
+    def stop_safety_monitoring(self) -> None:
+        """Stop the safety monitoring thread for safety checks"""
+        print(f"[{self.agent_id} - DroneSetup] Entering stop safety function")
         if self.safety_thread_active:
             self.safety_thread_active = False
             if self.safety_thread and self.safety_thread.is_alive():
                 self.safety_thread.join(timeout=1)
-            print(f"[{self.agent_id}] Boundary monitoring stopped")
+            print(f"[{self.agent_id}] Safety monitoring stopped")
         else:
-            print(f"[{self.agent_id}] Boundary monitoring already stopped")
+            print(f"[{self.agent_id}] Safety monitoring already stopped")
 
     def start_position_control(self) -> None:
         """Start the position controller thread for automatic position tracking"""

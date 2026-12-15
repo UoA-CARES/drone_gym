@@ -175,7 +175,10 @@ class DroneSim(DroneSetup):
 
         super()._shutdown_crazyflie()
 
-    def _execute_emergency_stop(self):
+    def _execute_emergency_stop(
+        self,
+        reason: str = "Unspecified emergency",
+    ) -> None:
         """
         Simulation-specific emergency stop / hard-boundary response.
 
@@ -187,7 +190,7 @@ class DroneSim(DroneSetup):
         """
         current_position = self.get_position()
         if not self.emergency_event.is_set():
-            self.emergency_event.set()
+            super()._execute_emergency_stop(reason=reason)
             print(
                 f"[{self.agent_id}] SIM HARD BOUNDARY VIOLATION. "
                 f"Position={current_position}, limits={self.boundaries}. "

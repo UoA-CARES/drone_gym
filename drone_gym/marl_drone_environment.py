@@ -270,7 +270,7 @@ class MarlDroneEnvironment(ParallelEnv):
         for agent in self.possible_agents:
             drone = self.drones[agent]
             if not drone.safety_thread_active:
-                drone.start_boundary_monitoring()
+                drone.start_safety_monitoring()
 
         # Reset task-specific state
         self._reset_task_state()
@@ -635,7 +635,7 @@ class MarlDroneEnvironment(ParallelEnv):
         label: str,
     ) -> bool:
         """
-        Land all drones, disable boundary monitoring, and disarm
+        Land all drones, disable safety monitoring, and disarm
         them before a physical service operation.
         """
 
@@ -648,11 +648,9 @@ class MarlDroneEnvironment(ParallelEnv):
             if not drone.safety_thread_active:
                 continue
             try:
-                drone.stop_boundary_monitoring()
+                drone.stop_safety_monitoring()
             except Exception as exc:
-                print(
-                    f"[{label}] Failed to stop boundary monitoring for {agent}: {exc}"
-                )
+                print(f"[{label}] Failed to stop safety monitoring for {agent}: {exc}")
                 return False
 
         for agent in self.possible_agents:
@@ -859,7 +857,7 @@ class MarlDroneEnvironment(ParallelEnv):
             drone = self.drones[agent]
 
             if not drone.safety_thread_active:
-                drone.start_boundary_monitoring()
+                drone.start_safety_monitoring()
 
         print("[BATTERY] Battery change operation complete.")
 
@@ -933,9 +931,9 @@ class MarlDroneEnvironment(ParallelEnv):
                         drone.clear_emergency_event()
 
                         if drone.safety_thread_active:
-                            drone.stop_boundary_monitoring()
+                            drone.stop_safety_monitoring()
                             time.sleep(0.2)
-                            drone.start_boundary_monitoring()
+                            drone.start_safety_monitoring()
 
                     self.sim_manager.set_drone_pose(
                         drone_id=self.possible_agents.index(agent),
@@ -1418,7 +1416,7 @@ class MarlDroneEnvironment(ParallelEnv):
             drone = self.drones[agent]
 
             if not drone.safety_thread_active:
-                drone.start_boundary_monitoring()
+                drone.start_safety_monitoring()
 
         return True
 

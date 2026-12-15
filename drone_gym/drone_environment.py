@@ -403,7 +403,7 @@ class DroneEnvironment(ABC):
         self._reset_all_drones()
         for _, drone in self._iter_drones():
             if not drone.safety_thread_active:
-                drone.start_boundary_monitoring()
+                drone.start_safety_monitoring()
 
         # Preserve the existing ordering: task state is reset
         # after physical drone reset has completed.
@@ -722,9 +722,9 @@ class DroneEnvironment(ABC):
                         drone.clear_emergency_event()
 
                         if drone.safety_thread_active:
-                            drone.stop_boundary_monitoring()
+                            drone.stop_safety_monitoring()
                             time.sleep(0.2)
-                            drone.start_boundary_monitoring()
+                            drone.start_safety_monitoring()
 
                     self.sim_manager.set_drone_pose(
                         drone_id=self._get_sim_drone_id(drone_name),
@@ -1253,7 +1253,7 @@ class DroneEnvironment(ABC):
         label: str,
     ) -> bool:
         """
-        Land all drones, stop boundary monitoring, and disarm them
+        Land all drones, stop safety monitoring thread, and disarm them
         before a physical service operation.
         """
 
@@ -1262,18 +1262,18 @@ class DroneEnvironment(ABC):
 
         drones = self._get_drone_mapping()
 
-        # Disable boundary monitoring while drones may be
+        # Disable safety monitoring while drones may be
         # physically handled or moved.
         for drone_name, drone in drones.items():
             if not drone.safety_thread_active:
                 continue
 
             try:
-                drone.stop_boundary_monitoring()
+                drone.stop_safety_monitoring()
 
             except Exception as exc:
                 print(
-                    f"[{label}] Failed to stop boundary "
+                    f"[{label}] Failed to stop safety "
                     f"monitoring for {drone_name}: {exc}"
                 )
                 return False
@@ -1466,7 +1466,7 @@ class DroneEnvironment(ABC):
         # starting the complete automatic reset again.
         for _, drone in drones.items():
             if not drone.safety_thread_active:
-                drone.start_boundary_monitoring()
+                drone.start_safety_monitoring()
 
         print(
             "[RESET RECOVERY] Manual intervention complete. "
@@ -1852,7 +1852,7 @@ class DroneEnvironment(ABC):
                 return False
         for _, drone in drones.items():
             if not drone.safety_thread_active:
-                drone.start_boundary_monitoring()
+                drone.start_safety_monitoring()
 
         print("[BATTERY] Battery change operation complete.")
 
